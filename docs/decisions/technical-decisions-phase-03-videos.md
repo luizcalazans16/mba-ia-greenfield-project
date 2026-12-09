@@ -49,6 +49,8 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 
 **Recommendation:** **Option A (BullMQ + Redis)** — `@nestjs/bullmq` 12 supports the installed NestJS 11, and retries with exponential backoff plus `jobId` dedup cover the failure semantics of TD-08 without custom code; Redis is a single lightweight Compose service.
 
+**Libraries:** bullmq, @nestjs/bullmq, ioredis
+
 **Decision:** A — BullMQ 6 + `@nestjs/bullmq` 12 + `ioredis`, Redis 7 (`redis:7-alpine`, `--maxmemory-policy noeviction`). Queue `video-processing`, job `process-video`, payload `{ videoId }`.
 
 ---
@@ -81,7 +83,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 ### Option D: Streaming the body through the API (`multipart/form-data`) — discarded
 - **Cons:** Holds the API for the full transfer; this is exactly what the phase forbids. Listed only to record it was rejected.
 
-**Recommendation:** **Option A** — it is the only option that keeps the API out of the data path and still supports 10GB and resume.
+**Recommendation:** **Option A** — S3 multipart with presigned part URLs is the only option that keeps the API out of the data path and still supports 10GB and resume; the API only creates, signs and completes the multipart upload.
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 **Decision:** A — fixed part size `VIDEO_UPLOAD_PART_SIZE_BYTES` (default 64 MiB = 67108864; minimum 5 MiB by S3 rules) → 10 GiB = 160 parts. Size limit `VIDEO_MAX_SIZE_BYTES` = 10737418240 bytes, inclusive, validated on the initiate request and re-checked against the real object size (`HeadObject`) on completion.
 
@@ -110,7 +114,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** No extra Compose service.
 - **Cons:** API and worker race to create it; boot-time side effect in application code.
 
-**Recommendation:** **Option A** — the simplest layout that satisfies both container-internal and host-side access.
+**Recommendation:** **Option A** — one bucket with `videos/{id}/…` keys and two S3 clients (internal endpoint for server calls, public endpoint for presigning) is the simplest layout that satisfies both container-internal and host-side access.
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 **Decision:** A. **Image note:** MinIO stopped publishing community images (minio/minio#21647, Oct 2025) and `minio/minio`/`minio/mc` were removed from Docker Hub in Sept 2026 — verified on 2026-12-08: `docker manifest inspect minio/minio:RELEASE.2025-09-07T16-13-09Z` and the `quay.io` equivalent fail. Use the free Chainguard builds, pinned by digest (Chainguard only offers `latest` for free): `cgr.dev/chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c` (MinIO `RELEASE.2026-12-07T00-10-36Z`) and `cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356`. The S3 API is unchanged, so production can swap to AWS S3 by env vars only.
 
@@ -139,7 +145,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** Zero new service.
 - **Cons:** ffmpeg load degrades API latency; contradicts the architecture diagram.
 
-**Recommendation:** **Option A** — isolation without duplicating code.
+**Recommendation:** **Option A** — a separate `video-worker` container running a second Nest entrypoint (`createApplicationContext`) gives process isolation without duplicating entities, config, storage or queue code.
+
+**Libraries:** @nestjs/bullmq
 
 **Decision:** A — Compose service `video-worker` (`command: npm run start:worker:dev`), build via `nest-cli.worker.json` into `dist-worker/`.
 
@@ -168,7 +176,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** Seeking on local disk is fastest.
 - **Cons:** 10GB of disk and transfer per job before any work starts.
 
-**Recommendation:** **Option A** — fewer dependencies and constant disk use regardless of file size.
+**Recommendation:** **Option A** — calling the ffprobe/ffmpeg binaries via `execFile` on a presigned internal URL needs no npm dependency (`fluent-ffmpeg` is deprecated on npm) and keeps disk use constant regardless of file size.
+
+**Libraries:** ffmpeg (system package, Debian apt)
 
 **Decision:** A — thumbnail at 10% of the duration (clamped to the duration), JPEG 640px wide, stored at `videos/{id}/thumbnail.jpg`. Metadata persisted: `duration_seconds` plus `metadata` JSON `{ width, height, video_codec, audio_codec, format_name, bit_rate, frame_rate }`. A file without a video stream or duration is a processing failure.
 
@@ -197,7 +207,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** Ready-made generators.
 - **Cons:** Extra dependency for one line of `crypto`; hashids exposes sequential ids.
 
-**Recommendation:** **Option A** — short and collision-safe with stdlib only.
+**Recommendation:** **Option A** — an 11-char base64url slug from `crypto.randomBytes(8)` with a unique index and retry on violation is short and collision-safe with stdlib only.
+
+**Libraries:** —
 
 **Decision:** A — column `slug varchar(11) UNIQUE`; public routes use `/videos/:slug`.
 
@@ -226,7 +238,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** Adaptive bitrate.
 - **Cons:** Requires transcoding — out of this phase's scope.
 
-**Recommendation:** **Option A**.
+**Recommendation:** **Option A** — proxying `Range` requests to S3 gives the player a stable, status-checked URL with `206 Partial Content`, while a 302 to a presigned `attachment` URL keeps download bytes off the API.
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 **Decision:** A — plus `GET /videos/:slug/thumbnail` as a 302 to a presigned JPEG URL. `VideosController` uses `@SkipThrottle()`.
 
@@ -255,7 +269,9 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 - **Pros:** Distinguishes "created" from "bytes in flight".
 - **Cons:** The API never sees part uploads (they go to storage), so it could not set it reliably.
 
-**Recommendation:** **Option A**.
+**Recommendation:** **Option A** — `draft → processing → ready | failed` with 3 attempts, exponential backoff and conditional `UPDATE … WHERE status = <expected>` transitions keeps the worker idempotent under at-least-once delivery and never leaves a video stuck in `processing`.
+
+**Libraries:** bullmq
 
 **Decision:** A — enum `videos_status_enum` (`draft`, `processing`, `ready`, `failed`); job options `jobId = videoId`, `attempts: 3`, `backoff { type: 'exponential', delay: 5000 }`, `removeOnComplete: true`, `removeOnFail: 100`. A completion whose final object size differs from the declared size marks the video `failed` and removes the object.
 
