@@ -2,10 +2,10 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 3
+issue_count: 2
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-08T21:45:55-0300"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-08T21:45:14-0300"
+  docs/phases/phase-03-videos/context.md: "2026-12-08T21:47:07-0300"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-08T21:47:07-0300"
 issues:
   - id: AMB-1
     status: open
@@ -14,8 +14,9 @@ issues:
     status: open
     summary: "How the 10GB upload capability is verified by tests"
   - id: MD-1
-    status: open
+    status: resolved
     summary: "No decision on abandoned uploads (never-completed multipart/drafts)"
+    resolved_by: phase-03-videos/TD-09
 advisories: []
 ---
 
@@ -34,7 +35,7 @@ _None._
 
 ### Missing Decisions
 
-- **MD-1** — TD-02 chooses multipart upload but no TD decides what happens to uploads that are started and never completed (open multipart uploads keep their parts in storage; `draft` rows remain). `docs/project-plan.md` § Pontos de Atenção flags storage growth/cost as a concern.
+_None._
 
 ### Dependency Gaps
 
@@ -54,4 +55,4 @@ _None._ (No UI scope in this phase.)
 
 ## Resolved Issues
 
-_No issues resolved yet._
+- **MD-1** — resolved by `phase-03-videos/TD-09` (storage-side stale multipart expiry; completion of an expired upload marks the video `failed`). Added via `/research`, re-aggregated by `/plan-context`.
