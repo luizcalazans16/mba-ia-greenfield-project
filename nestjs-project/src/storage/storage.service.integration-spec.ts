@@ -18,7 +18,7 @@ async function readAll(stream: Readable): Promise<Buffer> {
 }
 
 async function putPart(url: string, body: Buffer): Promise<string> {
-  const res = await fetch(url, { method: 'PUT', body });
+  const res = await fetch(url, { method: 'PUT', body: new Uint8Array(body) });
   expect(res.status).toBe(200);
   const etag = res.headers.get('etag');
   expect(etag).toBeTruthy();
