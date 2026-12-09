@@ -6,6 +6,7 @@ import {
   createTestDataSource,
 } from '../test/create-test-data-source';
 import { User } from '../users/entities/user.entity';
+import { ChannelNotFoundException } from '../common/exceptions/domain.exception';
 import { ChannelsService } from './channels.service';
 import { Channel } from './entities/channel.entity';
 
@@ -87,6 +88,25 @@ describe('ChannelsService (integration)', () => {
 
       const channels = await channelRepository.find();
       expect(channels).toHaveLength(2);
+    });
+  });
+
+  describe('findByUserId', () => {
+    it('returns the channel owned by the user', async () => {
+      const user = await userRepository.save(
+        userRepository.create({ email: 'owner@example.com', password: 'x' }),
+      );
+      const created = await channelsService.createChannel(user.id, user.email);
+
+      const found = await channelsService.findByUserId(user.id);
+
+      expect(found.id).toBe(created.id);
+    });
+
+    it('throws ChannelNotFoundException for a user without channel', async () => {
+      await expect(
+        channelsService.findByUserId('00000000-0000-0000-0000-000000000000'),
+      ).rejects.toThrow(ChannelNotFoundException);
     });
   });
 });
