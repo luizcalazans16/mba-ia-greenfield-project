@@ -34,6 +34,20 @@ export interface CompleteUploadResult {
   status: VideoStatus;
 }
 
+export interface VideoView {
+  id: string;
+  slug: string;
+  title: string;
+  status: VideoStatus;
+  size_bytes: number;
+  content_type: string;
+  duration_seconds: number | null;
+  metadata: Video['metadata'];
+  processing_error: string | null;
+  created_at: Date;
+  processed_at: Date | null;
+}
+
 export interface InitiateUploadResult {
   id: string;
   slug: string;
@@ -97,6 +111,31 @@ export class VideosService {
       await this.storage.abortMultipartUpload(storageKey, uploadId);
       throw err;
     }
+  }
+
+  async findBySlug(slug: string): Promise<Video> {
+    const video = await this.videoRepository.findOneBy({ slug });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+    return video;
+  }
+
+  async getPublicView(slug: string): Promise<VideoView> {
+    const v = await this.findBySlug(slug);
+    return {
+      id: v.id,
+      slug: v.slug,
+      title: v.title,
+      status: v.status,
+      size_bytes: v.size_bytes,
+      content_type: v.content_type,
+      duration_seconds: v.duration_seconds,
+      metadata: v.metadata,
+      processing_error: v.processing_error,
+      created_at: v.created_at,
+      processed_at: v.processed_at,
+    };
   }
 
   async presignParts(

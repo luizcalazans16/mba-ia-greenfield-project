@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createSampleVideo } from '../src/test/video-fixture';
 import * as argon2 from 'argon2';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -238,8 +240,9 @@ describe('Videos (e2e)', () => {
         .getRepository(Video)
         .findOneByOrFail({ id: body.id });
       expect(row.upload_id).toBeNull();
+      // The running video-worker may already have consumed (and removed) the job.
       const job = await queue.getJob(body.id);
-      expect(job?.data).toEqual({ videoId: body.id });
+      if (job) expect(job.data).toEqual({ videoId: body.id });
     });
 
     it('should reject a second completion with 409', async () => {
@@ -266,5 +269,63 @@ describe('Videos (e2e)', () => {
         .findOneByOrFail({ id: body.id });
       expect(row.status).toBe('failed');
     });
+  });
+
+  async function waitForStatus(
+    slug: string,
+    statuses: string[],
+    timeoutMs: number,
+  ): Promise<Record<string, any>> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}`)
+        .expect(200);
+      if (statuses.includes(res.body.status)) return res.body;
+      if (Date.now() > deadline) {
+        throw new Error(`video ${slug} stuck in ${res.body.status}`);
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+
+  async function uploadFile(token: string, file: Buffer) {
+    const { body } = await initiate(token, { size_bytes: file.length }).expect(
+      201,
+    );
+    const chunks: Buffer[] = [];
+    for (let i = 0; i < file.length; i += TEST_PART_SIZE) {
+      chunks.push(file.subarray(i, i + TEST_PART_SIZE));
+    }
+    const parts = await putParts(token, body.id, chunks);
+    await complete(token, body.id, parts).expect(200);
+    return body as { id: string; slug: string };
+  }
+
+  describe('processing pipeline (requires the video-worker container)', () => {
+    it('should process an uploaded video to ready with duration and metadata', async () => {
+      const token = await loginNewUser();
+      const sample = await readFile(await createSampleVideo(2));
+
+      const { slug } = await uploadFile(token, sample);
+      const video = await waitForStatus(slug, ['ready', 'failed'], 60000);
+
+      expect(video.status).toBe('ready');
+      expect(video.duration_seconds).toBeCloseTo(2, 0);
+      expect(video.metadata).toMatchObject({ width: 320, height: 240 });
+    }, 90000);
+
+    it('should mark a non-video upload as failed after the retries', async () => {
+      const token = await loginNewUser();
+
+      const { slug } = await uploadFile(
+        token,
+        randomBytes(TEST_PART_SIZE + 1024),
+      );
+      const video = await waitForStatus(slug, ['ready', 'failed'], 90000);
+
+      expect(video.status).toBe('failed');
+      expect(video.processing_error).toEqual(expect.any(String));
+    }, 120000);
   });
 });

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -17,6 +18,7 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
@@ -26,6 +28,7 @@ import type {
   CompleteUploadResult,
   InitiateUploadResult,
   PresignedPart,
+  VideoView,
 } from './videos.service';
 
 const errorSchema = { $ref: getSchemaPath(ApiErrorEnvelope) };
@@ -198,5 +201,43 @@ export class VideosController {
       id,
       dto.parts.map((p) => ({ partNumber: p.part_number, etag: p.etag })),
     );
+  }
+
+  @Public()
+  @Get(':slug')
+  @ApiOperation({
+    summary: 'Get a video by slug',
+    description:
+      'Returns the video metadata and processing status. Reachable by anyone with the slug (no listing in this phase).',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Video found',
+    schema: {
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        slug: { type: 'string' },
+        title: { type: 'string' },
+        status: {
+          type: 'string',
+          enum: ['draft', 'processing', 'ready', 'failed'],
+        },
+        size_bytes: { type: 'integer' },
+        content_type: { type: 'string' },
+        duration_seconds: { type: 'number', nullable: true },
+        metadata: { type: 'object', nullable: true },
+        processing_error: { type: 'string', nullable: true },
+        created_at: { type: 'string', format: 'date-time' },
+        processed_at: { type: 'string', format: 'date-time', nullable: true },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  findBySlug(@Param('slug') slug: string): Promise<VideoView> {
+    return this.videosService.getPublicView(slug);
   }
 }
