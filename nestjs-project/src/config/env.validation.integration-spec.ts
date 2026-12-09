@@ -37,3 +37,20 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
     expect(value.SWAGGER_ENABLED).toBe('false');
   });
 });
+
+describe('envValidationSchema — video upload and processing', () => {
+  it('applies storage, queue and video defaults', () => {
+    const { value, error } = validate({});
+    expect(error).toBeUndefined();
+    expect(value.VIDEO_MAX_SIZE_BYTES).toBe(10737418240);
+    expect(value.VIDEO_UPLOAD_PART_SIZE_BYTES).toBe(67108864);
+    expect(value.S3_BUCKET).toBe('streamtube');
+    expect(value.REDIS_HOST).toBe('redis');
+  });
+
+  it('rejects a part size below the S3 minimum of 5 MiB', () => {
+    const { error } = validate({ VIDEO_UPLOAD_PART_SIZE_BYTES: '4194304' });
+    expect(error).toBeDefined();
+    expect(error!.message).toContain('VIDEO_UPLOAD_PART_SIZE_BYTES');
+  });
+});

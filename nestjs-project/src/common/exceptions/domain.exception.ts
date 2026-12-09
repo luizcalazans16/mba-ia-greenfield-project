@@ -48,3 +48,65 @@ export class TokenReuseDetectedException extends DomainException {
     );
   }
 }
+
+export class ChannelNotFoundException extends DomainException {
+  constructor() {
+    super('CHANNEL_NOT_FOUND', 404, 'Channel not found');
+  }
+}
+
+export class VideoTooLargeException extends DomainException {
+  constructor(maxSizeBytes: number) {
+    super(
+      'VIDEO_TOO_LARGE',
+      413,
+      `Video exceeds the maximum size of ${maxSizeBytes} bytes`,
+    );
+  }
+}
+
+export class VideoNotFoundException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_FOUND', 404, 'Video not found');
+  }
+}
+
+export class VideoNotOwnedException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_OWNED', 403, 'Video belongs to another channel');
+  }
+}
+
+export class InvalidVideoStatusException extends DomainException {
+  constructor(status: string) {
+    super(
+      'INVALID_VIDEO_STATUS',
+      409,
+      `Operation not allowed for a video in status "${status}"`,
+    );
+  }
+}
+
+export class InvalidUploadException extends DomainException {
+  constructor(message: string) {
+    super('INVALID_UPLOAD', 400, message);
+  }
+}
+
+export class UploadExpiredException extends DomainException {
+  constructor() {
+    super('INVALID_UPLOAD', 400, 'Upload expired or no longer exists');
+  }
+}
+
+export class VideoNotReadyException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_READY', 409, 'Video is not ready for playback');
+  }
+}
+
+export class RangeNotSatisfiableException extends DomainException {
+  constructor() {
+    super('RANGE_NOT_SATISFIABLE', 416, 'Requested range not satisfiable');
+  }
+}

@@ -9,7 +9,7 @@ libs:
     context7_id: "/nestjs/bull"
     fetched_at: "2026-12-08T21:48:29-0300"
   "ioredis":
-    version: "^6.1.1"
+    version: "^5.11.1"
     context7_id: "/redis/ioredis"
     fetched_at: "2026-12-08T21:48:29-0300"
   "@aws-sdk/client-s3":
@@ -45,7 +45,7 @@ Versions are the latest published on npm on 2026-12-08 (`npm view`), compatible 
 
 ### ioredis
 
-- Used only as BullMQ's driver (no direct client code in this phase). `^6.1.1` satisfies bullmq's peer range `>=5.0.0`.
+- Used only as BullMQ's driver (no direct client code in this phase). Pinned to `^5.11.1`, not the latest 6.x: `typeorm@0.3.28` declares the optional peer `ioredis@^5.0.4`, so 6.x fails npm peer resolution (found while installing in SI-03.1). `^5.11.1` satisfies bullmq's peer range `>=5.0.0`.
 
 ### @aws-sdk/client-s3
 
