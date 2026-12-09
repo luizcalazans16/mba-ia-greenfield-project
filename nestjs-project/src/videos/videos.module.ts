@@ -5,6 +5,7 @@ import { QueueModule } from '../queue/queue.module';
 import { StorageModule } from '../storage/storage.module';
 import { Video } from './entities/video.entity';
 import { VideosController } from './videos.controller';
+import { VideoPlaybackService } from './video-playback.service';
 import { VideoProcessingProducer } from './video-processing.producer';
 import { VideosService } from './videos.service';
 
@@ -16,7 +17,7 @@ import { VideosService } from './videos.service';
     QueueModule,
   ],
   controllers: [VideosController],
-  providers: [VideosService, VideoProcessingProducer],
+  providers: [VideosService, VideoProcessingProducer, VideoPlaybackService],
   exports: [VideosService],
 })
 export class VideosModule {}

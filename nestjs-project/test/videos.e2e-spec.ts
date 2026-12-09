@@ -328,4 +328,117 @@ describe('Videos (e2e)', () => {
       expect(video.processing_error).toEqual(expect.any(String));
     }, 120000);
   });
+
+  describe('playback by slug', () => {
+    let token: string;
+    let sample: Buffer;
+    let slug: string;
+
+    beforeEach(async () => {
+      token = await loginNewUser();
+      sample ??= await readFile(await createSampleVideo(2));
+      ({ slug } = await uploadFile(token, sample));
+      await waitForStatus(slug, ['ready'], 60000);
+    }, 90000);
+
+    it('should stream a byte range with 206 Partial Content', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}/stream`)
+        .set('Range', 'bytes=0-99')
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        })
+        .expect(206);
+
+      expect(res.headers['accept-ranges']).toBe('bytes');
+      expect(res.headers['content-range']).toBe(`bytes 0-99/${sample.length}`);
+      expect((res.body as Buffer).equals(sample.subarray(0, 100))).toBe(true);
+    });
+
+    it('should stream the whole file with 200 without a Range header', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}/stream`)
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+
+      expect(res.headers['content-length']).toBe(String(sample.length));
+      expect((res.body as Buffer).equals(sample)).toBe(true);
+    });
+
+    it('should answer 416 for a range past the end', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}/stream`)
+        .set('Range', `bytes=${sample.length}-`)
+        .expect(416);
+
+      expect(res.body.error).toBe('RANGE_NOT_SATISFIABLE');
+    });
+
+    it('should not throttle a player issuing many range requests', async () => {
+      for (let i = 0; i < 15; i++) {
+        await request(app.getHttpServer())
+          .get(`/videos/${slug}/stream`)
+          .set('Range', `bytes=${i * 10}-${i * 10 + 9}`)
+          .expect(206);
+      }
+    });
+
+    it('should redirect download to an attachment URL serving the original bytes', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}/download`)
+        .expect(302);
+
+      const file = await fetch(res.headers.location);
+      expect(file.status).toBe(200);
+      expect(file.headers.get('content-disposition')).toContain('attachment');
+      expect(Buffer.from(await file.arrayBuffer()).equals(sample)).toBe(true);
+    });
+
+    it('should redirect thumbnail to a JPEG', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${slug}/thumbnail`)
+        .expect(302);
+
+      const image = await fetch(res.headers.location);
+      expect(image.headers.get('content-type')).toBe('image/jpeg');
+    });
+  });
+
+  describe('playback guards', () => {
+    it('should answer 409 when streaming a video that is not ready', async () => {
+      const token = await loginNewUser();
+      const { body } = await initiate(token).expect(201);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${body.slug}/stream`)
+        .expect(409);
+
+      expect(res.body.error).toBe('VIDEO_NOT_READY');
+    });
+
+    it('should answer 404 for an unknown slug', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/videos/unknownslug/stream')
+        .expect(404);
+
+      expect(res.body.error).toBe('VIDEO_NOT_FOUND');
+    });
+
+    it('should give every video its own slug', async () => {
+      const token = await loginNewUser();
+
+      const a = await initiate(token).expect(201);
+      const b = await initiate(token).expect(201);
+
+      expect(a.body.slug).not.toBe(b.body.slug);
+    });
+  });
 });

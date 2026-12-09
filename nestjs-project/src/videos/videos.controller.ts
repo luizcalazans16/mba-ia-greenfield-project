@@ -2,11 +2,15 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Redirect,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -16,6 +20,7 @@ import {
   getSchemaPath,
 } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Public } from '../auth/decorators/public.decorator';
@@ -23,6 +28,7 @@ import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { PresignPartsDto } from './dto/presign-parts.dto';
+import { VideoPlaybackService } from './video-playback.service';
 import { VideosService } from './videos.service';
 import type {
   CompleteUploadResult,
@@ -38,7 +44,10 @@ const errorSchema = { $ref: getSchemaPath(ApiErrorEnvelope) };
 @ApiTags('videos')
 @Controller('videos')
 export class VideosController {
-  constructor(private readonly videosService: VideosService) {}
+  constructor(
+    private readonly videosService: VideosService,
+    private readonly playback: VideoPlaybackService,
+  ) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -239,5 +248,85 @@ export class VideosController {
   })
   findBySlug(@Param('slug') slug: string): Promise<VideoView> {
     return this.videosService.getPublicView(slug);
+  }
+
+  @Public()
+  @Get(':slug/stream')
+  @ApiOperation({
+    summary: 'Stream a video',
+    description:
+      'Streams the video with HTTP Range support (206 Partial Content), so playback starts without downloading the whole file.',
+  })
+  @ApiResponse({ status: 200, description: 'Full video body' })
+  @ApiResponse({ status: 206, description: 'Requested byte range' })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Video is not ready',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 416,
+    description: 'Range not satisfiable',
+    schema: errorSchema,
+  })
+  async stream(
+    @Param('slug') slug: string,
+    @Headers('range') range: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const result = await this.playback.openStream(slug, range);
+    res.status(result.status).set(result.headers);
+    return new StreamableFile(result.stream);
+  }
+
+  @Public()
+  @Get(':slug/download')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Download a video',
+    description:
+      'Redirects to a short-lived storage URL that downloads the original file as an attachment.',
+  })
+  @ApiResponse({ status: 302, description: 'Redirect to the download URL' })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Video is not ready',
+    schema: errorSchema,
+  })
+  async download(@Param('slug') slug: string): Promise<{ url: string }> {
+    return { url: await this.playback.getDownloadUrl(slug) };
+  }
+
+  @Public()
+  @Get(':slug/thumbnail')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Get a video thumbnail',
+    description:
+      'Redirects to a short-lived storage URL of the JPEG thumbnail.',
+  })
+  @ApiResponse({ status: 302, description: 'Redirect to the thumbnail URL' })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Video is not ready',
+    schema: errorSchema,
+  })
+  async thumbnail(@Param('slug') slug: string): Promise<{ url: string }> {
+    return { url: await this.playback.getThumbnailUrl(slug) };
   }
 }
