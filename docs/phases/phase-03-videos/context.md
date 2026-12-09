@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-11-03T22:37:23-0300"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-08T21:45:14-0300"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-08T21:47:07-0300"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-11-03T22:37:23-0300"
   docs/phases/phase-01-configuracao-base/context.md: "2026-11-03T22:37:23-0300"
   docs/phases/phase-02-auth/context.md: "2026-11-03T22:37:23-0300"
@@ -58,6 +58,7 @@ sources_mtime:
 | phase-03-videos/TD-06 | phase | Backend | Unique Video URL | decided | A | — |
 | phase-03-videos/TD-07 | phase | Backend | Streaming and Download Delivery | decided | A | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 | phase-03-videos/TD-08 | phase | Backend | Video Status Lifecycle and Failure Handling | decided | A | bullmq |
+| phase-03-videos/TD-09 | phase | Backend | Abandoned Upload Cleanup | decided | A | — |
 
 _Source files:_
 
@@ -69,7 +70,7 @@ _Source files:_
 |------------|------------|
 | Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03 |
 | Serviço de processamento em segundo plano (filas) | phase-03-videos/TD-01, phase-03-videos/TD-04 |
-| Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02 |
+| Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02, phase-03-videos/TD-09 |
 | Pré-cadastro automático do vídeo como rascunho ao iniciar o upload | phase-03-videos/TD-08 |
 | Processamento automático do vídeo após upload (extração de duração e metadados) | phase-03-videos/TD-05, phase-03-videos/TD-08 |
 | Geração automática de thumbnail a partir de um frame do vídeo | phase-03-videos/TD-05 |
@@ -118,6 +119,11 @@ _Source files:_
 
 **Recommendation:** **Option A** — `draft → processing → ready | failed` with 3 attempts, exponential backoff and conditional `UPDATE … WHERE status = <expected>` transitions keeps the worker idempotent under at-least-once delivery and never leaves a video stuck in `processing`.
 **Libraries:** bullmq
+
+### phase-03-videos/TD-09
+
+**Recommendation:** **Option A** — storage-side expiry reclaims the bytes (the real cost) with configuration only, and handling `NoSuchUpload` on completion keeps the status lifecycle honest; draft-row housekeeping belongs with Phase 04's draft management.
+**Libraries:** —
 
 ## Inherited Decisions Detail
 

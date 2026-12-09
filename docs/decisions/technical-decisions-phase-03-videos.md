@@ -277,6 +277,38 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 
 ---
 
+## TD-09: Abandoned Upload Cleanup
+
+**Scope:** Backend
+
+**Capability:** Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance
+
+**Context:** Raised by `phase-03-videos` validation (MD-1). With TD-02, a client can start a multipart upload and never complete it: uploaded parts keep occupying storage and the `draft` row stays. `docs/project-plan.md` § Pontos de Atenção flags storage growth/cost. Depends on TD-02 and TD-03.
+
+**Options:**
+
+### Option A: Storage-side expiry of stale multipart uploads; completion of an expired upload fails the video
+- MinIO expires multipart uploads older than `MINIO_API_STALE_UPLOADS_EXPIRY` (default 24h, checked every `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL`); on AWS S3 the equivalent is a bucket lifecycle rule `AbortIncompleteMultipartUpload`. If a client completes after expiry, S3 answers `NoSuchUpload` and the API marks the video `failed` (`processing_error: 'upload expired'`) and returns `INVALID_UPLOAD`.
+- **Pros:** Zero scheduler code; storage reclaims the bytes, which is the actual cost; behavior identical in dev and production.
+- **Cons:** `draft` rows of never-completed uploads stay in the table (no bytes attached) until a later phase manages drafts. MinIO does not support the `AbortIncompleteMultipartUpload` lifecycle rule (verified in `internal/bucket/lifecycle/rule.go`), so dev relies on the server-wide setting.
+
+### Option B: Scheduled reaper job (BullMQ repeatable)
+- A repeatable job finds `draft` rows older than a TTL, aborts their multipart upload and marks them `failed`.
+- **Pros:** DB and storage converge; explicit TTL in app config.
+- **Cons:** New scheduled job, config and tests for a case with no user-facing impact in this phase; overlaps the draft management owned by Phase 04 ("Fluxo de rascunho → publicação").
+
+### Option C: No cleanup
+- **Pros:** Nothing to build.
+- **Cons:** Unbounded storage growth from abandoned parts on providers without automatic expiry.
+
+**Recommendation:** **Option A** — storage-side expiry reclaims the bytes (the real cost) with configuration only, and handling `NoSuchUpload` on completion keeps the status lifecycle honest; draft-row housekeeping belongs with Phase 04's draft management.
+
+**Libraries:** —
+
+**Decision:** A — `minio` service sets `MINIO_API_STALE_UPLOADS_EXPIRY=24h` explicitly; `complete` on an expired upload → video `failed` + `INVALID_UPLOAD`. Production note (S3): bucket lifecycle `AbortIncompleteMultipartUpload` (DaysAfterInitiation 1).
+
+---
+
 ## Decisions Summary
 
 | ID | Scope | Decision | Recommendation | Choice |
@@ -289,3 +321,4 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 | TD-06 | Backend | Unique Video URL | 11-char base64url slug + unique index | A |
 | TD-07 | Backend | Streaming and Download Delivery | Range proxy for stream, 302 for download | A (+ thumbnail 302, `@SkipThrottle`) |
 | TD-08 | Backend | Video Status Lifecycle and Failure Handling | draft → processing → ready/failed, 3 attempts | A |
+| TD-09 | Backend | Abandoned Upload Cleanup | Storage-side stale multipart expiry | A (MinIO 24h expiry; expired completion → failed) |
