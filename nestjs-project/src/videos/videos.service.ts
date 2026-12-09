@@ -5,14 +5,34 @@ import { randomUUID } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isUniqueViolation } from '../common/database/pg-errors';
-import { VideoTooLargeException } from '../common/exceptions/domain.exception';
+import {
+  InvalidUploadException,
+  InvalidVideoStatusException,
+  UploadExpiredException,
+  VideoNotFoundException,
+  VideoNotOwnedException,
+  VideoTooLargeException,
+} from '../common/exceptions/domain.exception';
 import videoConfig from '../config/video.config';
 import { StorageService } from '../storage/storage.service';
+import type { UploadedPart } from '../storage/storage.service';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { Video } from './entities/video.entity';
+import { VideoProcessingProducer } from './video-processing.producer';
 import { generateVideoSlug } from './video-slug.util';
 import { VideoStatus } from './video-status.enum';
 import { VIDEO_SLUG_MAX_ATTEMPTS, videoStorageKeys } from './videos.constants';
+
+export interface PresignedPart {
+  part_number: number;
+  url: string;
+}
+
+export interface CompleteUploadResult {
+  id: string;
+  slug: string;
+  status: VideoStatus;
+}
 
 export interface InitiateUploadResult {
   id: string;
@@ -30,6 +50,7 @@ export class VideosService {
     private readonly videoRepository: Repository<Video>,
     private readonly channelsService: ChannelsService,
     private readonly storage: StorageService,
+    private readonly producer: VideoProcessingProducer,
     @Inject(videoConfig.KEY)
     private readonly config: ConfigType<typeof videoConfig>,
   ) {}
@@ -76,6 +97,114 @@ export class VideosService {
       await this.storage.abortMultipartUpload(storageKey, uploadId);
       throw err;
     }
+  }
+
+  async presignParts(
+    userId: string,
+    videoId: string,
+    partNumbers: number[],
+  ): Promise<{ parts: PresignedPart[] }> {
+    const video = await this.findOwnedDraft(userId, videoId);
+    const outOfRange = partNumbers.find((n) => n > video.part_count);
+    if (outOfRange !== undefined) {
+      throw new InvalidUploadException(
+        `Part ${outOfRange} exceeds part_count ${video.part_count}`,
+      );
+    }
+    const uploadId = video.upload_id as string;
+    const parts = await Promise.all(
+      [...new Set(partNumbers)].map(async (partNumber) => ({
+        part_number: partNumber,
+        url: await this.storage.presignUploadPart(
+          video.storage_key,
+          uploadId,
+          partNumber,
+        ),
+      })),
+    );
+    return { parts };
+  }
+
+  async completeUpload(
+    userId: string,
+    videoId: string,
+    parts: UploadedPart[],
+  ): Promise<CompleteUploadResult> {
+    const video = await this.findOwnedDraft(userId, videoId);
+    this.assertCoversAllParts(parts, video.part_count);
+
+    try {
+      await this.storage.completeMultipartUpload(
+        video.storage_key,
+        video.upload_id as string,
+        parts,
+      );
+    } catch (err) {
+      if (err instanceof UploadExpiredException) {
+        await this.failDraft(video.id, 'upload expired');
+        throw new InvalidUploadException('Upload expired');
+      }
+      throw err;
+    }
+
+    const { contentLength } = await this.storage.headObject(video.storage_key);
+    if (contentLength !== video.size_bytes) {
+      await this.storage.deleteObject(video.storage_key);
+      await this.failDraft(video.id, 'size mismatch');
+      throw new InvalidUploadException(
+        `Uploaded size ${contentLength} differs from declared ${video.size_bytes}`,
+      );
+    }
+
+    const result = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.DRAFT },
+      { status: VideoStatus.PROCESSING, upload_id: null },
+    );
+    if (!result.affected) {
+      throw new InvalidVideoStatusException(VideoStatus.PROCESSING);
+    }
+    await this.producer.enqueue(video.id);
+    return { id: video.id, slug: video.slug, status: VideoStatus.PROCESSING };
+  }
+
+  private async findOwnedDraft(
+    userId: string,
+    videoId: string,
+  ): Promise<Video> {
+    const video = await this.videoRepository.findOne({
+      where: { id: videoId },
+      relations: { channel: true },
+    });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+    if (video.channel.user_id !== userId) {
+      throw new VideoNotOwnedException();
+    }
+    if (video.status !== VideoStatus.DRAFT) {
+      throw new InvalidVideoStatusException(video.status);
+    }
+    return video;
+  }
+
+  private assertCoversAllParts(parts: UploadedPart[], partCount: number): void {
+    const numbers = new Set(parts.map((p) => p.partNumber));
+    const complete =
+      parts.length === partCount &&
+      numbers.size === partCount &&
+      [...numbers].every((n) => n >= 1 && n <= partCount);
+    if (!complete) {
+      throw new InvalidUploadException(
+        `Parts must cover exactly 1..${partCount}`,
+      );
+    }
+  }
+
+  private async failDraft(videoId: string, reason: string): Promise<void> {
+    await this.videoRepository.update(
+      { id: videoId, status: VideoStatus.DRAFT },
+      { status: VideoStatus.FAILED, processing_error: reason, upload_id: null },
+    );
   }
 
   private async insertWithUniqueSlug(data: Partial<Video>): Promise<Video> {

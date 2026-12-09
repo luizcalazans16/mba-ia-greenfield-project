@@ -51,7 +51,7 @@ Installed stack checked in `nestjs-project/package.json`: NestJS 11, TypeORM 0.3
 
 **Libraries:** bullmq, @nestjs/bullmq, ioredis
 
-**Decision:** A — BullMQ 6 + `@nestjs/bullmq` 12 + `ioredis`, Redis 7 (`redis:7-alpine`, `--maxmemory-policy noeviction`). Queue `video-processing`, job `process-video`, payload `{ videoId }`.
+**Decision:** A — BullMQ 6 + `@nestjs/bullmq` 11 + `ioredis` 5 (versions per `library-refs.md`), Redis 7 (`redis:7-alpine`, `--maxmemory-policy noeviction`). Queue `video-processing`, job `process-video`, payload `{ videoId }`.
 
 ---
 

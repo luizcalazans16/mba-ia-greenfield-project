@@ -5,7 +5,7 @@ libs:
     context7_id: "/taskforcesh/bullmq"
     fetched_at: "2026-12-08T21:48:29-0300"
   "@nestjs/bullmq":
-    version: "^12.0.2"
+    version: "^11.0.5"
     context7_id: "/nestjs/bull"
     fetched_at: "2026-12-08T21:48:29-0300"
   "ioredis":
@@ -38,7 +38,7 @@ Versions are the latest published on npm on 2026-12-08 (`npm view`), compatible 
 
 ### @nestjs/bullmq
 
-- Peers: `bullmq ^3||^4||^5||^6`, `@nestjs/common|core ^10||^11||^12`.
+- Pinned to `^11.0.5`, not the latest 12.x: 12.x is published as ESM-only (`"type": "module"`) and fails to load under this project's CommonJS build and ts-jest (found in SI-03.5). 11.0.5 is CommonJS with peers `bullmq ^3||^4||^5||^6`, `@nestjs/common|core ^10||^11`.
 - Root: `BullModule.forRootAsync({ inject: [cfg.KEY], useFactory: (c) => ({ connection: { host: c.host, port: c.port } }) })`.
 - Queue: `BullModule.registerQueue({ name })`; the producer injects `@InjectQueue(name) queue: Queue` and calls `queue.add(jobName, data, opts)`.
 - Consumer: `@Processor(name)` on a class that `extends WorkerHost` and implements `process(job: Job, token?: string): Promise<any>`. Throwing fails the attempt (retried per job options). `this.worker` exists only after module init (use it in `onApplicationBootstrap`, never in the constructor).

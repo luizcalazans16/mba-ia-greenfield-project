@@ -1,4 +1,12 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -10,9 +18,15 @@ import { SkipThrottle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
+import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
+import { PresignPartsDto } from './dto/presign-parts.dto';
 import { VideosService } from './videos.service';
-import type { InitiateUploadResult } from './videos.service';
+import type {
+  CompleteUploadResult,
+  InitiateUploadResult,
+  PresignedPart,
+} from './videos.service';
 
 const errorSchema = { $ref: getSchemaPath(ApiErrorEnvelope) };
 
@@ -70,5 +84,119 @@ export class VideosController {
     @Body() dto: InitiateUploadDto,
   ): Promise<InitiateUploadResult> {
     return this.videosService.initiateUpload(user.sub, dto);
+  }
+
+  @Post(':id/upload/parts')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Presign upload parts',
+    description:
+      'Returns presigned URLs to PUT each part directly to object storage. Call again for missing parts to resume an interrupted upload.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Presigned part URLs',
+    schema: {
+      properties: {
+        parts: {
+          type: 'array',
+          items: {
+            properties: {
+              part_number: { type: 'integer' },
+              url: { type: 'string', format: 'uri' },
+            },
+          },
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid body or part number',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid token',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Video belongs to another channel',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Video is no longer a draft',
+    schema: errorSchema,
+  })
+  presignParts(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PresignPartsDto,
+  ): Promise<{ parts: PresignedPart[] }> {
+    return this.videosService.presignParts(user.sub, id, dto.part_numbers);
+  }
+
+  @Post(':id/upload/complete')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Complete an upload',
+    description:
+      'Completes the multipart upload, checks the stored size, moves the video to processing and queues it for metadata extraction and thumbnail generation.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Upload completed; video is processing',
+    schema: {
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        slug: { type: 'string' },
+        status: { type: 'string', enum: ['processing'] },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Missing, invalid or expired parts, or size mismatch',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid token',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Video belongs to another channel',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: errorSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Video is no longer a draft',
+    schema: errorSchema,
+  })
+  completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CompleteUploadDto,
+  ): Promise<CompleteUploadResult> {
+    return this.videosService.completeUpload(
+      user.sub,
+      id,
+      dto.parts.map((p) => ({ partNumber: p.part_number, etag: p.etag })),
+    );
   }
 }

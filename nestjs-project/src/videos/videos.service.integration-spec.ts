@@ -37,6 +37,7 @@ describe('VideosService (integration)', () => {
       dataSource.getRepository(Video),
       channelsService,
       storage,
+      { enqueue: jest.fn().mockResolvedValue(undefined) } as any,
       videoConfig(),
     );
   });
