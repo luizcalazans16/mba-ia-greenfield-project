@@ -13,6 +13,9 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **Redis:** `docker compose exec redis redis-cli ping` — expect `PONG`
+- **MinIO:** `docker compose ps minio` shows `healthy`, and `minio-init` shows `Exited (0)` (bucket `streamtube` created)
+- **Video worker:** `docker compose logs video-worker` ends with `Video worker started`
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -34,6 +37,11 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `mailpit` — SMTP `1025`, web UI `8025`
+- `minio` — S3-compatible object storage, API `9000`, console `9001` (Chainguard image pinned by digest; official `minio/minio` images are no longer published)
+- `minio-init` — one-shot job that creates bucket `streamtube`, then exits 0
+- `redis` — Redis 7 for BullMQ (`--maxmemory-policy noeviction`), not exposed on the host
+- `video-worker` — same image and source as the API, runs `npm run start:worker:dev` (consumes the `video-processing` queue)
 
 All verification and teardown commands run on the **host machine**:
 
@@ -119,7 +127,7 @@ Conventions for **how to write** each kind of test (mocking patterns, AAA struct
 
 These settings are required in `package.json` (jest config) and `test/jest-e2e.json` for the project's tests to work correctly:
 
-- `setupFiles: ["dotenv/config"]` — without this, `.env` is not loaded inside the Jest process. `DB_HOST`, `JWT_SECRET`, etc. fall back to undefined or to the host's `localhost`, breaking container-to-container DNS.
+- `setupFiles: ["dotenv/config", ".../src/test/setup-test-env.ts"]` — `dotenv/config` loads `.env` inside the Jest process (without it `DB_HOST`, `JWT_SECRET`, etc. fall back to undefined or `localhost`, breaking container-to-container DNS). `setup-test-env.ts` then sets `S3_PUBLIC_ENDPOINT = S3_ENDPOINT` (tests run inside the container and must reach presigned URLs) and `VIDEO_UPLOAD_PART_SIZE_BYTES = 5242880` (smallest S3 part, keeps multipart tests fast).
 - `testRegex: '.*\\.(spec|integration-spec)\\.ts$'` — covers both unit (`*.spec.ts`) and integration (`*.integration-spec.ts`) suffixes.
 
 Do not add new test-file suffixes; if a new test type is needed, update the regex deliberately.
@@ -159,3 +167,40 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 ## REST Conventions
 
 This is a RESTful API. All endpoints must follow standard REST conventions — correct HTTP methods, proper status codes, plural resource nouns, and consistent URL structure. Details are enforced via rules on controller files.
+
+## Videos (Phase 03)
+
+Module `src/videos/` (controller, `VideosService` for the upload lifecycle, `VideoPlaybackService` for stream/download/thumbnail), supported by `src/storage/` (S3 client wrapper), `src/queue/` (BullMQ root + `video-processing` queue) and `src/video-worker/` (worker entrypoint `src/worker.ts`). Decisions: `docs/decisions/technical-decisions-phase-03-videos.md`; plan: `docs/phases/phase-03-videos/`.
+
+### Endpoints (`VideosController`, `@SkipThrottle()`)
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| `POST /videos` | Bearer | Creates the video as `draft` and opens a multipart upload; returns `{ id, slug, status, upload_id, part_size_bytes, part_count }`. Max `size_bytes` 10737418240 (10 GiB) |
+| `POST /videos/:id/upload/parts` | Bearer, owner | Presigned URLs for `part_numbers`; the client `PUT`s each part **directly to MinIO** (the API never receives file bytes). Calling again for missing parts resumes an upload |
+| `POST /videos/:id/upload/complete` | Bearer, owner | Completes the multipart upload, checks the stored size, sets `processing`, enqueues the job |
+| `GET /videos/:slug` | Public | Metadata and status |
+| `GET /videos/:slug/stream` | Public | Range streaming (`206` / `200` / `416`), requires `ready` |
+| `GET /videos/:slug/download` | Public | `302` to a presigned URL with `Content-Disposition: attachment`, requires `ready` |
+| `GET /videos/:slug/thumbnail` | Public | `302` to the presigned JPEG, requires `ready` |
+
+`@SkipThrottle()` is required: the global throttler (10 req/min) would break range-based players and large uploads.
+
+### Status lifecycle
+
+`draft` (upload started) → `processing` (upload completed, job queued) → `ready` | `failed`. Every transition is a conditional `UPDATE … WHERE status = <expected>`, so duplicate jobs are no-ops. The worker retries 3 times with exponential backoff (`VIDEO_PROCESSING_ATTEMPTS`, `VIDEO_PROCESSING_BACKOFF_MS`); after the last attempt it sets `failed` with `processing_error`. A completion whose stored size differs from `size_bytes`, or whose multipart upload expired (MinIO `MINIO_API_STALE_UPLOADS_EXPIRY=24h`), sets `failed` and answers `400 INVALID_UPLOAD`.
+
+### Storage
+
+Bucket `streamtube`, keys `videos/{id}/original` and `videos/{id}/thumbnail.jpg`. `StorageService` holds two S3 clients: `S3_ENDPOINT` (`http://minio:9000`) for server calls and the worker's ffmpeg input, and `S3_PUBLIC_ENDPOINT` (`http://localhost:9000`) only for URLs handed to clients — SigV4 signs the host, so a URL signed for `minio:9000` does not open from the host browser.
+
+### Worker
+
+`video-worker` boots `WorkerModule` with `NestFactory.createApplicationContext` (no HTTP). It builds from `nest-cli.worker.json` / `tsconfig.worker.json` into `dist-worker/` — a separate `outDir` is required because API and worker build in the same volume and `deleteOutDir` would otherwise delete each other's output. ffprobe/ffmpeg (installed in `Dockerfile.dev`) read the video through a presigned URL with range requests, so files are never copied to disk. After changing worker code, `docker compose restart video-worker` if watch mode did not pick it up.
+
+### Testing notes
+
+- `test/videos.e2e-spec.ts` (pipeline and playback blocks) requires the `video-worker` container to be running: it waits for real jobs to reach `ready` / `failed`.
+- `src/test/video-fixture.ts` → `createSampleVideo(seconds)` generates an H.264/AAC MP4 with ffmpeg (ffmpeg is installed in the API container too).
+- `@nestjs/bullmq` is pinned to 11.x (12.x is ESM-only and does not load under ts-jest) and `ioredis` to 5.x (TypeORM 0.3 peer range).
+

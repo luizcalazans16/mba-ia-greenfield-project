@@ -91,6 +91,28 @@ describe('exportSpec (integration)', () => {
     expect(hasRef).toBe(true);
   });
 
+  it('documents the video endpoints, with bearer auth only on the upload ones', () => {
+    const paths = document.paths as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >;
+    const expected: [string, string, boolean][] = [
+      ['/videos', 'post', true],
+      ['/videos/{id}/upload/parts', 'post', true],
+      ['/videos/{id}/upload/complete', 'post', true],
+      ['/videos/{slug}', 'get', false],
+      ['/videos/{slug}/stream', 'get', false],
+      ['/videos/{slug}/download', 'get', false],
+      ['/videos/{slug}/thumbnail', 'get', false],
+    ];
+
+    for (const [path, method, authenticated] of expected) {
+      const operation = paths[path]?.[method];
+      expect(operation).toBeDefined();
+      expect(Boolean(operation?.security)).toBe(authenticated);
+    }
+  });
+
   it('protected auth endpoints include access-token security requirement', () => {
     const paths = document.paths as Record<
       string,
